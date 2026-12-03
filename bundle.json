@@ -1,0 +1,14 @@
+{
+    "slug": "shift-swap",
+    "nom": "Échanges de shifts",
+    "version": "0.1.0",
+    "noyau_min": "0.0.1",
+    "auteur": "Kintai",
+    "confiance": "officiel",
+    "classe": "Kintai\\Bundles\\ShiftSwap\\ShiftSwapBundle",
+    "autoload": {
+        "Kintai\\Bundles\\ShiftSwap\\": "src/"
+    },
+    "contrat": 1,
+    "contrat_revision": 3
+}

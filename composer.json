@@ -1,0 +1,27 @@
+{
+    "name": "kintai/bundle-shift-swap",
+    "description": "Bundle officiel Kintai : échange de shifts entre deux collègues d'un même magasin (accord du collègue, approbation du gérant, application sur le planning).",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^12.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "Kintai\\Bundles\\ShiftSwap\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Kintai\\Bundles\\ShiftSwap\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
