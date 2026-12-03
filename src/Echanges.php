@@ -8,6 +8,8 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Kintai\Contract\Demandes\Statut;
+use Kintai\Contract\Notifications\Notificateur;
+use Throwable;
 
 /**
  * Accès à la table `shift_swap_echanges` et règles de lecture des shifts (table `shifts` du noyau, lue et écrite par
@@ -16,9 +18,6 @@ use Kintai\Contract\Demandes\Statut;
 final class Echanges
 {
     public const TABLE = 'shift_swap_echanges';
-
-    /** Statut propre au bundle : le collègue a refusé, la demande reste `en_attente` dans le moteur. */
-    public const REFUSE_COLLEGUE = 'refuse_collegue';
 
     /** Statuts d'un échange qui « tiennent » ses deux shifts : aucune autre demande ne peut les reprendre. */
     public const STATUTS_ACTIFS = [Statut::EnAttente->value, Statut::Approuvee->value];
@@ -71,15 +70,16 @@ final class Echanges
     }
 
     /**
-     * Enregistre la réponse du collègue (accord ou refus). Vérifie, sur la ligne verrouillée : que l'utilisateur est bien
-     * le collègue désigné, que l'échange attend encore sa réponse (demande en attente, ni acceptée, ni refusée).
+     * Enregistre l'accord du collègue (son refus passe par le moteur du noyau, voir `TypeEchange::peutRefuser`). Vérifie, sur
+     * la ligne verrouillée : que l'utilisateur est bien le collègue désigné, que l'échange attend encore sa réponse (demande
+     * en attente, pas déjà acceptée).
      *
      * @throws AuthorizationException
      * @throws ValidationException
      */
-    public static function repondre(int $utilisateurId, int $demandeId, bool $accepte): void
+    public static function accepter(int $utilisateurId, int $demandeId): void
     {
-        DB::transaction(function () use ($utilisateurId, $demandeId, $accepte): void {
+        DB::transaction(function () use ($utilisateurId, $demandeId): void {
             $ligne = DB::table(self::TABLE)->where('demande_id', $demandeId)->lockForUpdate()->first();
 
             // Un tiers n'apprend pas si l'échange existe : même refus qu'un échange qui ne le concerne pas.
@@ -96,12 +96,44 @@ final class Echanges
                 ->where('demande_id', $demandeId)
                 ->where('statut', Statut::EnAttente->value)
                 ->whereNull('accepte_par_collegue_le')
-                ->update($accepte ? ['accepte_par_collegue_le' => gmdate('Y-m-d H:i:s')] : ['statut' => self::REFUSE_COLLEGUE]);
+                ->update(['accepte_par_collegue_le' => gmdate('Y-m-d H:i:s')]);
 
             if ($touchees !== 1) {
                 throw ValidationException::withMessages(['reponse' => __('shift_swap.error_not_pending')]);
             }
         });
+    }
+
+    /**
+     * Prévient le demandeur que le collègue a accepté (l'accord n'est pas un changement de statut : le noyau ne notifie
+     * rien). Après l'enregistrement de l'accord ; une panne d'envoi ne le défait jamais.
+     */
+    public static function notifierAccord(int $demandeId): void
+    {
+        try {
+            $ligne = DB::table(self::TABLE)->where('demande_id', $demandeId)->first();
+
+            if ($ligne === null) {
+                return;
+            }
+
+            $shifts = self::shifts([(int) $ligne->shift_demandeur_id, (int) $ligne->shift_cible_id]);
+            $nom = DB::table('users')->where('id', $ligne->collegue_id)->value('nom');
+
+            app(Notificateur::class)->envoyer(
+                [(int) $ligne->demandeur_id],
+                'shift-swap:reponse',
+                'shift_swap.notif_accepted',
+                [
+                    'collegue' => is_string($nom) && $nom !== '' ? $nom : '#'.$ligne->collegue_id,
+                    'mien' => isset($shifts[(int) $ligne->shift_demandeur_id]) ? (string) $shifts[(int) $ligne->shift_demandeur_id]->date_locale : '#'.$ligne->shift_demandeur_id,
+                    'cible' => isset($shifts[(int) $ligne->shift_cible_id]) ? (string) $shifts[(int) $ligne->shift_cible_id]->date_locale : '#'.$ligne->shift_cible_id,
+                ],
+                '/demandes/'.$demandeId,
+            );
+        } catch (Throwable) {
+            // L'accord est déjà enregistré : une notification perdue ne le défait pas.
+        }
     }
 
     /**

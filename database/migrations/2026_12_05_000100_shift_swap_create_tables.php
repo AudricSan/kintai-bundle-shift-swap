@@ -8,8 +8,7 @@ use Illuminate\Support\Facades\Schema;
  * Table du bundle « échanges de shifts », dans la base de chaque organisation où il est activé :
  *  - shift_swap_echanges : une ligne par demande d'échange (collègue, deux shifts, accord du collègue, application),
  *    tenue à jour par `TypeEchange::apresChangement`. Son `statut` reprend celui de la demande du moteur
- *    (brouillon, en_attente, approuvee, refusee, annulee) avec une valeur propre au bundle : `refuse_collegue`
- *    (le collègue a refusé ; la demande reste en_attente dans le moteur, qui seul change le statut d'une demande).
+ *    (brouillon, en_attente, approuvee, refusee, annulee) ; le refus du collègue est un refus du moteur (`refusee`).
  */
 return new class extends Migration
 {

@@ -11,8 +11,9 @@ use Kintai\Contract\Demandes\DemandeVue;
 use Kintai\Contract\Demandes\Statut;
 
 /**
- * `apresChangement` tient la table du bundle à jour et applique l'échange à l'approbation. Sans le moteur du noyau,
- * ces tests appellent le hook comme lui : l'exception d'une approbation impossible annule, côté noyau, le changement
+ * `apresChangement` tient la table du bundle à jour et applique l'échange à l'approbation, par le service
+ * `EcritureShifts` du noyau (ici un double). Sans le moteur du noyau, ces tests appellent le hook comme lui, dans une
+ * transaction, après avoir tracé l'acteur : l'exception d'une approbation impossible annule, côté noyau, le changement
  * de statut ; ici on vérifie qu'elle est levée et qu'aucun shift n'a bougé.
  */
 final class ApresChangementTest extends TestCase
@@ -24,6 +25,9 @@ final class ApresChangementTest extends TestCase
     private const COLLEGUE = 20;
 
     private const DEMANDE = 7;
+
+    /** Le gérant qui décide : c'est lui l'acteur des écritures de shifts. */
+    private const GERANT = 99;
 
     private TypeEchange $type;
 
@@ -66,9 +70,17 @@ final class ApresChangementTest extends TestCase
         return (object) (array) DB::table('shift_swap_echanges')->where('demande_id', self::DEMANDE)->first();
     }
 
+    /** Comme le moteur : l'acteur est tracé, puis le hook tourne dans la transaction du changement de statut. */
     private function approuver(): void
     {
-        $this->type->apresChangement($this->vue(Statut::Approuvee), Statut::EnAttente);
+        $this->tracer(self::DEMANDE, self::GERANT, 'approuvee');
+        DB::transaction(fn () => $this->type->apresChangement($this->vue(Statut::Approuvee), Statut::EnAttente));
+    }
+
+    private function annulerApprouvee(int $acteur = self::GERANT): void
+    {
+        $this->tracer(self::DEMANDE, $acteur, 'annulee');
+        DB::transaction(fn () => $this->type->apresChangement($this->vue(Statut::Annulee), Statut::Approuvee));
     }
 
     private function exigerRefus(callable $action, string $champ = 'action'): void
@@ -86,6 +98,7 @@ final class ApresChangementTest extends TestCase
         $this->assertSame(self::DEMANDEUR, $this->proprietaire($this->shiftDemandeur));
         $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftCollegue));
         $this->assertSame([], $this->evenements);
+        $this->assertSame([], $this->ecriture->appels);
     }
 
     public function test_la_creation_ecrit_une_ligne_sans_accord(): void
@@ -135,16 +148,7 @@ final class ApresChangementTest extends TestCase
         $this->rienEcrit();
     }
 
-    public function test_approbation_apres_refus_du_collegue_est_refusee(): void
-    {
-        $this->soumise();
-        DB::table('shift_swap_echanges')->where('demande_id', self::DEMANDE)->update(['statut' => 'refuse_collegue']);
-
-        $this->exigerRefus(fn () => $this->approuver());
-        $this->rienEcrit();
-    }
-
-    public function test_approbation_avec_accord_inverse_les_deux_shifts_et_emet_les_evenements(): void
+    public function test_approbation_avec_accord_reassigne_les_deux_shifts_par_le_service_du_noyau(): void
     {
         $this->soumise();
         $this->accord();
@@ -155,11 +159,48 @@ final class ApresChangementTest extends TestCase
         $this->assertSame('approuvee', $this->ligne()->statut);
         $this->assertNotNull($this->ligne()->applique_le);
 
-        $emis = array_map(fn ($e): array => [$e->shiftId, $e->utilisateurId, $e->magasinId, $e->creation], $this->evenements);
-        $this->assertEqualsCanonicalizing([
-            [$this->shiftDemandeur, self::COLLEGUE, self::MAGASIN, false],
-            [$this->shiftCollegue, self::DEMANDEUR, self::MAGASIN, false],
-        ], $emis);
+        // L'acteur est le gérant qui a décidé ; journal, webhook et ShiftEnregistre sont ceux du service, pas du bundle.
+        $this->assertSame([
+            [self::GERANT, $this->shiftDemandeur, self::COLLEGUE],
+            [self::GERANT, $this->shiftCollegue, self::DEMANDEUR],
+        ], $this->ecriture->appels);
+        $this->assertSame([], $this->evenements, 'le bundle n\'émet plus ShiftEnregistre lui-même');
+    }
+
+    public function test_l_acteur_est_le_dernier_de_l_historique_de_la_demande(): void
+    {
+        $this->soumise();
+        $this->accord();
+        $this->tracer(self::DEMANDE, self::DEMANDEUR, 'en_attente');
+        $this->approuver();
+
+        $this->assertSame(self::GERANT, $this->ecriture->appels[0][0]);
+    }
+
+    public function test_sans_acteur_connu_l_approbation_est_refusee(): void
+    {
+        $this->soumise();
+        $this->accord();
+
+        $this->exigerRefus(fn () => DB::transaction(fn () => $this->type->apresChangement($this->vue(Statut::Approuvee), Statut::EnAttente)));
+        $this->rienEcrit();
+    }
+
+    public function test_un_acteur_sans_droit_d_ecriture_sur_les_shifts_est_refuse_avec_un_message(): void
+    {
+        $this->soumise();
+        $this->accord();
+        $this->ecriture->nonAutorise = true;
+
+        try {
+            $this->approuver();
+            $this->fail('Une exception était attendue.');
+        } catch (ValidationException $e) {
+            $this->assertSame([__('shift_swap.error_write_forbidden')], $e->errors()['action']);
+        }
+
+        $this->assertSame('en_attente', $this->ligne()->statut);
+        $this->assertSame(self::DEMANDEUR, $this->proprietaire($this->shiftDemandeur));
     }
 
     public function test_les_autres_colonnes_du_shift_ne_changent_pas(): void
@@ -194,7 +235,7 @@ final class ApresChangementTest extends TestCase
         $this->exigerRefus(fn () => $this->approuver());
         $this->assertSame(30, $this->proprietaire($this->shiftDemandeur));
         $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftCollegue));
-        $this->assertSame([], $this->evenements);
+        $this->assertSame([], $this->ecriture->appels);
     }
 
     public function test_un_shift_devenu_passe_refuse_l_approbation(): void
@@ -227,22 +268,41 @@ final class ApresChangementTest extends TestCase
         $this->rienEcrit();
     }
 
-    public function test_une_ecriture_qui_echoue_ne_laisse_rien_d_ecrit(): void
+    public function test_une_seconde_reassignation_qui_echoue_annule_tout_avec_le_message_du_noyau(): void
     {
         $this->soumise();
         $this->accord();
-        // Le second shift ne peut pas être mis à jour : tout doit être annulé, y compris le premier.
-        DB::unprepared('CREATE TRIGGER bloque BEFORE UPDATE ON shifts WHEN NEW.id = '.$this->shiftCollegue.' BEGIN SELECT RAISE(ABORT, \'refus\'); END');
+        $this->ecriture->echecAuAppel = 2;
 
         try {
             $this->approuver();
             $this->fail('Une exception était attendue.');
-        } catch (\Throwable) {
-            $this->addToAssertionCount(1);
+        } catch (ValidationException $e) {
+            $this->assertSame(['Ce shift chevauche un autre shift de l\'employé.'], $e->errors()['action']);
         }
 
+        // Deux appels ont eu lieu, mais la transaction du changement de statut a tout défait, première écriture comprise.
+        $this->assertCount(2, $this->ecriture->appels);
         $this->assertSame(self::DEMANDEUR, $this->proprietaire($this->shiftDemandeur));
+        $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftCollegue));
+        $this->assertSame('en_attente', $this->ligne()->statut);
+        $this->assertNull($this->ligne()->applique_le);
         $this->assertSame([], $this->evenements);
+    }
+
+    public function test_des_horaires_qui_se_chevauchent_le_meme_jour_sont_refuses_proprement(): void
+    {
+        // Deux shifts du même jour, 09h-17h et 13h-21h : le service du noyau refuse la première réassignation (chevauchement
+        // avec le shift que le collègue garde encore). Limite connue d'une réassignation en deux temps.
+        DB::table('shifts')->where('id', $this->shiftCollegue)->update(['date_locale' => '2099-06-10', 'debut_utc' => '2099-06-10 13:00:00', 'fin_utc' => '2099-06-10 21:00:00']);
+        $this->soumise();
+        $this->accord();
+
+        $this->exigerRefus(fn () => $this->approuver());
+
+        $this->assertSame(self::DEMANDEUR, $this->proprietaire($this->shiftDemandeur));
+        $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftCollegue));
+        $this->assertSame('en_attente', $this->ligne()->statut);
     }
 
     public function test_refus_ou_annulation_d_une_demande_en_attente_n_ecrit_aucun_shift(): void
@@ -259,30 +319,23 @@ final class ApresChangementTest extends TestCase
         $this->rienEcrit();
     }
 
-    public function test_l_annulation_apres_refus_du_collegue_passe_la_ligne_a_annulee(): void
-    {
-        $this->soumise();
-        DB::table('shift_swap_echanges')->where('demande_id', self::DEMANDE)->update(['statut' => 'refuse_collegue']);
-
-        $this->type->apresChangement($this->vue(Statut::Annulee), Statut::EnAttente);
-
-        $this->assertSame('annulee', $this->ligne()->statut);
-        $this->rienEcrit();
-    }
-
-    public function test_l_annulation_d_un_echange_approuve_restitue_les_shifts(): void
+    public function test_l_annulation_d_un_echange_approuve_restitue_les_shifts_par_le_service_du_noyau(): void
     {
         $this->soumise();
         $this->accord();
         $this->approuver();
-        $this->evenements = [];
+        $this->ecriture->appels = [];
 
-        $this->type->apresChangement($this->vue(Statut::Annulee), Statut::Approuvee);
+        $this->annulerApprouvee(self::GERANT);
 
         $this->assertSame(self::DEMANDEUR, $this->proprietaire($this->shiftDemandeur));
         $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftCollegue));
         $this->assertSame('annulee', $this->ligne()->statut);
-        $this->assertCount(2, $this->evenements);
+        $this->assertSame([
+            [self::GERANT, $this->shiftDemandeur, self::DEMANDEUR],
+            [self::GERANT, $this->shiftCollegue, self::COLLEGUE],
+        ], $this->ecriture->appels);
+        $this->assertSame([], $this->evenements);
     }
 
     public function test_l_annulation_ne_restitue_pas_un_shift_reaffecte_depuis(): void
@@ -290,15 +343,15 @@ final class ApresChangementTest extends TestCase
         $this->soumise();
         $this->accord();
         $this->approuver();
-        $this->evenements = [];
+        $this->ecriture->appels = [];
         DB::table('shifts')->where('id', $this->shiftDemandeur)->update(['user_id' => 30]);
 
-        $this->type->apresChangement($this->vue(Statut::Annulee), Statut::Approuvee);
+        $this->annulerApprouvee();
 
         $this->assertSame(30, $this->proprietaire($this->shiftDemandeur));
         $this->assertSame(self::DEMANDEUR, $this->proprietaire($this->shiftCollegue), 'le second shift n\'est pas rendu seul');
         $this->assertSame('annulee', $this->ligne()->statut);
-        $this->assertSame([], $this->evenements);
+        $this->assertSame([], $this->ecriture->appels);
     }
 
     public function test_l_annulation_ne_restitue_pas_un_shift_supprime_depuis(): void
@@ -308,7 +361,7 @@ final class ApresChangementTest extends TestCase
         $this->approuver();
         DB::table('shifts')->where('id', $this->shiftCollegue)->update(['deleted_at' => '2099-01-01 00:00:00']);
 
-        $this->type->apresChangement($this->vue(Statut::Annulee), Statut::Approuvee);
+        $this->annulerApprouvee();
 
         $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftDemandeur));
     }
@@ -320,11 +373,42 @@ final class ApresChangementTest extends TestCase
         $this->approuver();
         // Le demandeur a reçu le shift du 11, puis un autre shift le 10 : lui rendre celui du 10 ferait deux shifts le même jour.
         $this->shift(self::DEMANDEUR, self::MAGASIN, '2099-06-10');
-        $this->evenements = [];
+        $this->ecriture->appels = [];
 
-        $this->type->apresChangement($this->vue(Statut::Annulee), Statut::Approuvee);
+        $this->annulerApprouvee();
 
         $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftDemandeur));
-        $this->assertSame([], $this->evenements);
+        $this->assertSame([], $this->ecriture->appels);
+    }
+
+    public function test_l_annulation_par_quelqu_un_sans_droit_d_ecriture_passe_sans_rien_ecrire(): void
+    {
+        $this->soumise();
+        $this->accord();
+        $this->approuver();
+        $this->ecriture->nonAutorise = true;
+
+        // Le demandeur annule sa propre demande approuvée : il n'a pas le droit d'écrire les shifts, l'annulation passe quand même.
+        $this->annulerApprouvee(self::DEMANDEUR);
+
+        $this->assertSame('annulee', $this->ligne()->statut);
+        $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftDemandeur));
+        $this->assertSame(self::DEMANDEUR, $this->proprietaire($this->shiftCollegue));
+    }
+
+    public function test_une_restitution_a_moitie_refusee_ne_laisse_pas_un_shift_rendu_seul(): void
+    {
+        $this->soumise();
+        $this->accord();
+        $this->approuver();
+        $this->ecriture->appels = [];
+        $this->ecriture->echecAuAppel = 2;
+
+        $this->annulerApprouvee();
+
+        $this->assertCount(2, $this->ecriture->appels);
+        $this->assertSame('annulee', $this->ligne()->statut);
+        $this->assertSame(self::COLLEGUE, $this->proprietaire($this->shiftDemandeur));
+        $this->assertSame(self::DEMANDEUR, $this->proprietaire($this->shiftCollegue));
     }
 }

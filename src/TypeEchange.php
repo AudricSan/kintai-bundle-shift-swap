@@ -5,25 +5,27 @@ declare(strict_types=1);
 namespace Kintai\Bundles\ShiftSwap;
 
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Validation\ValidationException;
 use Kintai\Contract\Demandes\Champ;
 use Kintai\Contract\Demandes\DemandeVue;
+use Kintai\Contract\Demandes\DestinatairesSupplementaires;
 use Kintai\Contract\Demandes\DonneesInvalides;
+use Kintai\Contract\Demandes\RefusDelegue;
 use Kintai\Contract\Demandes\Statut;
 use Kintai\Contract\Demandes\TypeDeDemande;
-use Kintai\Contract\Evenements\ShiftEnregistre;
-use Throwable;
+use Kintai\Contract\Shifts\EcritureRefusee;
+use Kintai\Contract\Shifts\EcritureShifts;
 
 /**
  * Demande d'échange : l'employé propose l'un de ses shifts contre celui d'un collègue du même magasin. Le moteur du
  * noyau porte le cycle de vie (statuts, approbateurs, historique, notifications, écrans) ; le bundle tient sa table
- * `shift_swap_echanges` (collègue, accord du collègue) et applique l'échange, à l'approbation, sur la table `shifts`.
+ * `shift_swap_echanges` (collègue, accord du collègue) et applique l'échange, à l'approbation, sur le planning.
  *
- * Écriture directe dans `shifts` (inversion de `user_id`) : le journal d'activité et le webhook `shift.updated` du noyau,
- * qui vivent dans son point d'écriture, sont contournés ; le bundle émet seulement `ShiftEnregistre` (révision 3).
+ * Révision 4 du contrat : le collègue est notifié des changements (`DestinatairesSupplementaires`) et refuse par le moteur
+ * (`RefusDelegue` : demande `refusee`, jamais d'approbation) ; l'accord reste dans la table du bundle. L'échange s'écrit par
+ * `EcritureShifts` (deux réassignations), donc avec les droits, le journal d'activité, le webhook et `ShiftEnregistre` du noyau.
  */
-final class TypeEchange implements TypeDeDemande
+final class TypeEchange implements DestinatairesSupplementaires, RefusDelegue, TypeDeDemande
 {
     /** Plafond d'un identifiant de shift : le maximum par défaut d'un champ entier (1000) rejetterait les vrais identifiants. */
     private const ID_MAX = 2147483647;
@@ -158,6 +160,29 @@ final class TypeEchange implements TypeDeDemande
         ]);
     }
 
+    /** Le collègue est tenu au courant de chaque changement hors brouillon (le noyau écarte le demandeur et l'acteur). */
+    public function destinatairesSupplementaires(DemandeVue $demande, Statut $nouveau): array
+    {
+        $collegueId = (int) ($demande->donnees['collegue_id'] ?? 0);
+
+        return $collegueId > 0 ? [$collegueId] : [];
+    }
+
+    /**
+     * Le collègue désigné refuse l'échange par le moteur, tant qu'il n'a pas accepté : une seule réponse, comme avant. Le
+     * moteur ne lui donne jamais l'approbation ; le demandeur n'est pas son propre délégué (revérifié par le noyau).
+     */
+    public function peutRefuser(DemandeVue $demande, int $acteurId): bool
+    {
+        if ($acteurId === $demande->demandeurId || $acteurId !== (int) ($demande->donnees['collegue_id'] ?? 0)) {
+            return false;
+        }
+
+        $ligne = DB::table(Echanges::TABLE)->where('demande_id', $demande->id)->first(['accepte_par_collegue_le']);
+
+        return $ligne !== null && $ligne->accepte_par_collegue_le === null;
+    }
+
     public function apresChangement(DemandeVue $demande, ?Statut $ancien): void
     {
         DB::transaction(function () use ($demande, $ancien): void {
@@ -180,17 +205,11 @@ final class TypeEchange implements TypeDeDemande
     /**
      * Reflète la demande dans la table du bundle (insertion à la création, mise à jour ensuite). Un brouillon modifié
      * ne rappelle pas ce hook : la soumission reprend donc tout depuis les données de la demande. L'accord du collègue
-     * est remis à zéro tant que la demande n'est pas soumise, et un refus du collègue survit tant que la demande reste
-     * en attente dans le moteur.
+     * est remis à zéro tant que la demande n'est pas soumise.
      */
     private function enregistrer(DemandeVue $demande, ?Statut $ancien, ?object $actuelle): void
     {
-        $statut = $demande->statut->value;
         $accord = $actuelle?->accepte_par_collegue_le;
-
-        if ($actuelle !== null && $actuelle->statut === Echanges::REFUSE_COLLEGUE && $demande->statut === Statut::EnAttente) {
-            $statut = Echanges::REFUSE_COLLEGUE;
-        }
 
         if ($demande->statut === Statut::Brouillon || $ancien === Statut::Brouillon) {
             $accord = null;
@@ -202,25 +221,22 @@ final class TypeEchange implements TypeDeDemande
             'collegue_id' => (int) $demande->donnees['collegue_id'],
             'shift_demandeur_id' => (int) $demande->donnees['shift_demandeur'],
             'shift_cible_id' => (int) $demande->donnees['shift_cible'],
-            'statut' => $statut,
+            'statut' => $demande->statut->value,
             'accepte_par_collegue_le' => $accord,
             'applique_le' => $actuelle?->applique_le,
         ]);
     }
 
     /**
-     * Approbation : applique l'échange. Toutes les vérifications passent avant la première écriture ; au moindre refus
-     * une exception annule, côté noyau, le changement de statut. Les deux lignes de shift sont verrouillées (le moteur
-     * ne verrouille que la ligne du demandeur, pas celle du collègue).
+     * Approbation : applique l'échange. Toutes les vérifications du bundle passent avant la première écriture ; au moindre
+     * refus (les siens ou celui du service d'écriture du noyau) une exception annule, côté noyau, le changement de statut
+     * et les écritures déjà faites, car le hook tourne dans la transaction du moteur. Les deux lignes de shift sont
+     * verrouillées (le moteur ne verrouille que la ligne du demandeur, pas celle du collègue).
      */
     private function appliquer(DemandeVue $demande, ?object $actuelle): void
     {
         if ($actuelle === null) {
             throw $this->refus('shift_swap.error_unknown');
-        }
-
-        if ($actuelle->statut === Echanges::REFUSE_COLLEGUE) {
-            throw $this->refus('shift_swap.error_refused_by_colleague');
         }
 
         if ($actuelle->accepte_par_collegue_le === null) {
@@ -253,7 +269,15 @@ final class TypeEchange implements TypeDeDemande
             throw $this->refus('shift_swap.error_conflict_apply', ['date' => $jour]);
         }
 
-        $this->inverser($mien, $cible, $collegueId, $demandeurId);
+        // L'acteur des écritures est celui qui approuve : le service du noyau exige son droit de modifier les shifts du magasin.
+        $acteurId = $this->acteur($demande->id) ?? throw $this->refus('shift_swap.error_write_forbidden');
+
+        try {
+            $this->inverser($acteurId, $mien, $cible, $collegueId, $demandeurId);
+        } catch (EcritureRefusee $e) {
+            // Droit manquant : message du bundle ; sinon (chevauchement, absence...) le message, déjà traduit, du noyau.
+            throw $e->nonAutorise ? $this->refus('shift_swap.error_write_forbidden') : ValidationException::withMessages(['action' => $this->message($e)]);
+        }
 
         DB::table(Echanges::TABLE)->where('demande_id', $demande->id)->update(['statut' => Statut::Approuvee->value, 'applique_le' => gmdate('Y-m-d H:i:s')]);
     }
@@ -262,10 +286,14 @@ final class TypeEchange implements TypeDeDemande
      * Annulation d'un échange approuvé : les shifts sont rendus seulement s'ils sont encore dans l'état issu de
      * l'échange (règle de l'ancien bundle). Sinon, ou si le rendre créerait deux shifts le même jour, rien n'est écrit :
      * l'annulation passe quand même (le moteur n'a pas d'autre moyen de révoquer) et aucun message n'est possible ici.
+     * Il en va de même si le noyau refuse l'écriture (droit manquant du demandeur qui annule sa propre demande, chevauchement,
+     * absence) : les deux réassignations sont dans un point de sauvegarde, donc jamais un seul shift rendu.
      */
     private function restituer(DemandeVue $demande, ?object $actuelle): void
     {
-        if ($actuelle === null) {
+        $acteurId = $actuelle === null ? null : $this->acteur($demande->id);
+
+        if ($actuelle === null || $acteurId === null) {
             return;
         }
 
@@ -286,27 +314,35 @@ final class TypeEchange implements TypeDeDemande
             return;
         }
 
-        $this->inverser($mien, $cible, $demandeurId, $collegueId);
+        try {
+            DB::transaction(fn () => $this->inverser($acteurId, $mien, $cible, $demandeurId, $collegueId));
+        } catch (EcritureRefusee) {
+            // Rien n'est rendu : le point de sauvegarde a défait la première réassignation si la seconde a échoué.
+        }
     }
 
-    /** Donne le premier shift à `$versPremier` et le second à `$versSecond`, puis annonce les deux écritures au noyau (après la transaction). */
-    private function inverser(object $premier, object $second, int $versPremier, int $versSecond): void
+    /** Donne le premier shift à `$versPremier` et le second à `$versSecond`, par le service du noyau (droits, chevauchement, journal, webhook, événement). */
+    private function inverser(int $acteurId, object $premier, object $second, int $versPremier, int $versSecond): void
     {
-        $maintenant = gmdate('Y-m-d H:i:s');
+        $ecriture = app(EcritureShifts::class);
 
-        DB::table('shifts')->where('id', $premier->id)->update(['user_id' => $versPremier, 'updated_at' => $maintenant]);
-        DB::table('shifts')->where('id', $second->id)->update(['user_id' => $versSecond, 'updated_at' => $maintenant]);
+        $ecriture->reassigner($acteurId, (int) $premier->id, $versPremier);
+        $ecriture->reassigner($acteurId, (int) $second->id, $versSecond);
+    }
 
-        foreach ([[$premier, $versPremier], [$second, $versSecond]] as [$shift, $utilisateurId]) {
-            // Comme le noyau, après validation de la transaction : une application annulée n'annonce rien.
-            DB::afterCommit(function () use ($shift, $utilisateurId): void {
-                try {
-                    Event::dispatch(new ShiftEnregistre((int) $shift->id, $utilisateurId, (int) $shift->store_id, false));
-                } catch (Throwable) {
-                    // L'erreur d'un écouteur ne défait jamais un échange déjà enregistré.
-                }
-            });
-        }
+    /** Auteur du changement en cours : le moteur le trace dans l'historique de la demande avant d'appeler le hook. */
+    private function acteur(int $demandeId): ?int
+    {
+        $acteur = DB::table('demande_evenements')->where('demande_id', $demandeId)->orderByDesc('id')->value('acteur_id');
+
+        return $acteur === null ? null : (int) $acteur;
+    }
+
+    private function message(EcritureRefusee $e): string
+    {
+        $premier = array_values($e->erreurs)[0] ?? '';
+
+        return $premier !== '' ? $premier : $e->getMessage();
     }
 
     /** @param  array<string, scalar>  $parametres */

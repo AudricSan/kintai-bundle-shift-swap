@@ -17,6 +17,8 @@ use Illuminate\Translation\FileLoader;
 use Illuminate\Translation\Translator;
 use Illuminate\Validation\Factory as ValidationFactory;
 use Kintai\Contract\Evenements\ShiftEnregistre;
+use Kintai\Contract\Notifications\Notificateur;
+use Kintai\Contract\Shifts\EcritureShifts;
 use PHPUnit\Framework\TestCase as BaseTestCase;
 
 /**
@@ -28,8 +30,14 @@ abstract class TestCase extends BaseTestCase
 {
     protected Capsule $capsule;
 
-    /** @var list<ShiftEnregistre> événements émis pendant le test */
+    /** @var list<ShiftEnregistre> événements émis par le bundle pendant le test (il n'en émet plus : c'est le service du noyau) */
     protected array $evenements = [];
+
+    /** Faux service d'écriture de shifts du noyau (révision 4), lié dans le conteneur. */
+    protected FausseEcritureShifts $ecriture;
+
+    /** Faux service de notification du noyau (révision 4), lié dans le conteneur. */
+    protected FauxNotificateur $notificateur;
 
     protected function setUp(): void
     {
@@ -59,6 +67,11 @@ abstract class TestCase extends BaseTestCase
             $this->evenements[] = $evenement;
         });
         $conteneur->instance('events', $evenements);
+
+        $this->ecriture = new FausseEcritureShifts;
+        $this->notificateur = new FauxNotificateur;
+        $conteneur->instance(EcritureShifts::class, $this->ecriture);
+        $conteneur->instance(Notificateur::class, $this->notificateur);
 
         Facade::clearResolvedInstances();
         Facade::setFacadeApplication($conteneur);
@@ -108,6 +121,15 @@ abstract class TestCase extends BaseTestCase
             $table->string('nom');
         });
 
+        // Historique des demandes : le moteur y écrit chaque changement (acteur compris) avant d'appeler le hook du type.
+        Schema::create('demande_evenements', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('demande_id');
+            $table->unsignedBigInteger('acteur_id')->nullable();
+            $table->string('de_statut', 20)->nullable();
+            $table->string('vers_statut', 20);
+        });
+
         Schema::create('store_user', function (Blueprint $table) {
             $table->unsignedBigInteger('store_id');
             $table->unsignedBigInteger('user_id');
@@ -132,6 +154,12 @@ abstract class TestCase extends BaseTestCase
             'duree_minutes' => 480,
             'deleted_at' => $supprimeLe,
         ]);
+    }
+
+    /** Ce que fait le moteur avant le hook : trace le changement avec son acteur. */
+    protected function tracer(int $demandeId, int $acteurId, string $vers): void
+    {
+        DB::table('demande_evenements')->insert(['demande_id' => $demandeId, 'acteur_id' => $acteurId, 'vers_statut' => $vers]);
     }
 
     protected function proprietaire(int $shiftId): int

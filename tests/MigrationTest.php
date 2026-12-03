@@ -36,6 +36,20 @@ final class MigrationTest extends TestCase
         DB::table('shift_swap_echanges')->insert($ligne);
     }
 
+    public function test_la_migration_de_la_revision_4_rend_les_refus_du_collegue_a_la_demande_en_attente(): void
+    {
+        $base = ['store_id' => 1, 'demandeur_id' => 1, 'collegue_id' => 2, 'shift_demandeur_id' => 1, 'shift_cible_id' => 2];
+        DB::table('shift_swap_echanges')->insert([
+            [...$base, 'demande_id' => 1, 'statut' => 'refuse_collegue'],
+            [...$base, 'demande_id' => 2, 'statut' => 'approuvee'],
+            [...$base, 'demande_id' => 3, 'statut' => 'en_attente'],
+        ]);
+
+        (require __DIR__.'/../database/migrations/2026_12_06_000200_shift_swap_refus_du_collegue_par_le_moteur.php')->up();
+
+        $this->assertSame(['en_attente', 'approuvee', 'en_attente'], DB::table('shift_swap_echanges')->orderBy('demande_id')->pluck('statut')->all());
+    }
+
     public function test_le_retour_arriere_supprime_la_table(): void
     {
         $migration = require __DIR__.'/../database/migrations/2026_12_05_000100_shift_swap_create_tables.php';

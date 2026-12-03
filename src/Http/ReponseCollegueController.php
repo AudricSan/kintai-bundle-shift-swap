@@ -11,9 +11,9 @@ use Illuminate\Http\Request;
 use Kintai\Bundles\ShiftSwap\Echanges;
 
 /**
- * Réponse du collègue à une proposition d'échange : liste de ce qui attend sa réponse, accord, refus. Seul le collègue
- * désigné peut répondre (revérifié en base, dans la transaction : un identifiant venu du client ne prouve rien).
- * Un refus est un état propre au bundle ; la demande reste « en attente » dans le moteur, que le demandeur peut annuler.
+ * Accord du collègue à une proposition d'échange : liste de ce qui attend sa réponse, et accord. Seul le collègue désigné
+ * peut accepter (revérifié en base, dans la transaction : un identifiant venu du client ne prouve rien). Son refus n'est
+ * pas ici : le bundle ne peut pas appeler le moteur de demandes, le collègue refuse sur l'écran de la demande (refus délégué).
  */
 final class ReponseCollegueController
 {
@@ -26,15 +26,11 @@ final class ReponseCollegueController
 
     public function accepter(Request $request): RedirectResponse
     {
-        Echanges::repondre((int) $request->user()?->id, (int) $request->route('demande'), true);
+        $demandeId = (int) $request->route('demande');
+
+        Echanges::accepter((int) $request->user()?->id, $demandeId);
+        Echanges::notifierAccord($demandeId);
 
         return redirect()->route('bundle.shift-swap.index')->with('statut', __('shift_swap.accepted'));
-    }
-
-    public function refuser(Request $request): RedirectResponse
-    {
-        Echanges::repondre((int) $request->user()?->id, (int) $request->route('demande'), false);
-
-        return redirect()->route('bundle.shift-swap.index')->with('statut', __('shift_swap.refused'));
     }
 }

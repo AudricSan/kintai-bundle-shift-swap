@@ -26,7 +26,7 @@ final class BundleTest extends BaseTestCase
         $this->assertSame('officiel', $manifest->confiance);
         $this->assertSame('0.1.0', $manifest->version);
         $this->assertSame(1, $manifest->contrat);
-        $this->assertSame(3, $manifest->contratRevision, 'le bundle ne déclare que des éléments de révision 3 au plus');
+        $this->assertSame(4, $manifest->contratRevision, 'le bundle s\'appuie sur la révision 4 (refus délégué, notifications, écriture de shifts)');
         $this->assertSame(ShiftSwapBundle::class, $manifest->classe);
         $this->assertNull($manifest->compatibleAvec('0.0.1'));
     }
@@ -67,6 +67,12 @@ final class BundleTest extends BaseTestCase
         $this->assertContains($bundle->navigation()[0]->permission, $cles);
 
         // Rien d'autre que ce que le bundle apporte : aucun fournisseur, tâche, écouteur ni section.
+        $types = $bundle->typesNotification();
+        $this->assertCount(1, $types);
+        $this->assertSame('reponse', $types[0]->cle());
+        $this->assertSame('shift_swap.notif_type', $types[0]->libelle());
+        $this->assertMatchesRegularExpression('/^[a-z][a-z0-9_]*$/', $types[0]->cle());
+
         $this->assertSame([], $bundle->fournisseursAbsences());
         $this->assertSame([], $bundle->fournisseursPointages());
         $this->assertSame([], $bundle->fournisseursVentes());

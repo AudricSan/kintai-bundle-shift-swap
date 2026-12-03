@@ -15,7 +15,6 @@
     "shift_swap.error_conflict": "After the swap you would have two shifts on :date.",
     "shift_swap.error_conflict_colleague": "After the swap your colleague would have two shifts on :date.",
     "shift_swap.error_unknown": "This swap could not be found.",
-    "shift_swap.error_refused_by_colleague": "The colleague refused this swap: it cannot be approved.",
     "shift_swap.error_not_accepted": "The colleague has not accepted this swap yet.",
     "shift_swap.error_shift_changed": "One of the shifts was deleted or reassigned since the request: the swap cannot be applied.",
     "shift_swap.error_past_apply": "One of the shifts has already started or passed: the swap can no longer be applied.",
@@ -23,12 +22,13 @@
     "shift_swap.error_not_pending": "This swap no longer awaits your answer.",
     "shift_swap.nav": "Proposed swaps",
     "shift_swap.page_title": "Proposed shift swaps",
-    "shift_swap.page_hint": "A colleague proposes to swap a shift with you. After you agree, the manager still has to approve the swap.",
+    "shift_swap.page_hint": "A colleague offers to swap a shift with you. Accept here; to refuse, open the request. After you agree, the manager must still approve the swap.",
     "shift_swap.proposal": ":demandeur offers you their shift on :mien in exchange for yours on :cible.",
     "shift_swap.accept": "Accept",
-    "shift_swap.refuse": "Refuse",
-    "shift_swap.refuse_confirm": "Refuse this swap?",
     "shift_swap.none": "No swap is awaiting your answer.",
     "shift_swap.accepted": "You accepted the swap; the manager must now approve it.",
-    "shift_swap.refused": "You refused the swap."
+    "shift_swap.error_write_forbidden": "You are not allowed to edit this store's shifts: the swap cannot be applied.",
+    "shift_swap.notif_type": "A colleague's answer to a shift swap",
+    "shift_swap.notif_accepted": ":collegue agreed to swap your shifts (:mien for :cible). The swap now awaits the manager's approval.",
+    "shift_swap.refuse_link": "View the request and refuse it"
 }

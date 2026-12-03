@@ -16,10 +16,8 @@
                 @csrf
                 <button class="button" type="submit">{{ __('shift_swap.accept') }}</button>
             </form>
-            <form method="post" action="{{ route('bundle.shift-swap.echanges.refuser', $echange->demande_id) }}">
-                @csrf
-                <button class="button" type="submit" data-confirm="{{ __('shift_swap.refuse_confirm') }}">{{ __('shift_swap.refuse') }}</button>
-            </form>
+            {{-- Le refus est celui du moteur de demandes : le collègue le fait sur l'écran de la demande. --}}
+            <a class="button" href="{{ route('demandes.show', $echange->demande_id) }}">{{ __('shift_swap.refuse_link') }}</a>
         </section>
     @empty
         <p>{{ __('shift_swap.none') }}</p>

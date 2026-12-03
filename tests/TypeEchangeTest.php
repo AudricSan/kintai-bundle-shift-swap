@@ -8,7 +8,9 @@ use Illuminate\Support\Facades\DB;
 use Kintai\Bundles\ShiftSwap\TypeEchange;
 use Kintai\Contract\Demandes\Champ;
 use Kintai\Contract\Demandes\DemandeVue;
+use Kintai\Contract\Demandes\DestinatairesSupplementaires;
 use Kintai\Contract\Demandes\DonneesInvalides;
+use Kintai\Contract\Demandes\RefusDelegue;
 use Kintai\Contract\Demandes\Statut;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -171,7 +173,7 @@ final class TypeEchangeTest extends TestCase
     }
 
     #[DataProvider('statutsSansEffet')]
-    public function test_un_echange_brouillon_refuse_annule_ou_refuse_par_le_collegue_ne_bloque_pas(string $statut): void
+    public function test_un_echange_brouillon_refuse_ou_annule_ne_bloque_pas(string $statut): void
     {
         $this->echange(99, $statut, $this->shiftDemandeur, $this->shiftCollegue);
 
@@ -181,7 +183,7 @@ final class TypeEchangeTest extends TestCase
     /** @return array<string, array{string}> */
     public static function statutsSansEffet(): array
     {
-        return ['brouillon' => ['brouillon'], 'refusée' => ['refusee'], 'annulée' => ['annulee'], 'refusée par le collègue' => ['refuse_collegue']];
+        return ['brouillon' => ['brouillon'], 'refusée' => ['refusee'], 'annulée' => ['annulee']];
     }
 
     public function test_la_demande_modifiee_s_exclut_de_ses_propres_controles(): void
@@ -233,6 +235,47 @@ final class TypeEchangeTest extends TestCase
             $this->assertStringContainsString('2099-06-11', $resume);
             $this->assertStringNotContainsString('shift_swap.', $resume);
         }
+    }
+
+    private function vue(Statut $statut = Statut::EnAttente): DemandeVue
+    {
+        return new DemandeVue(5, 'shift-swap.echange', self::DEMANDEUR, self::MAGASIN, $statut, ['shift_demandeur' => $this->shiftDemandeur, 'shift_cible' => $this->shiftCollegue, 'collegue_id' => self::COLLEGUE]);
+    }
+
+    public function test_le_type_declare_le_refus_delegue_et_les_destinataires_supplementaires(): void
+    {
+        $this->assertInstanceOf(RefusDelegue::class, $this->type);
+        $this->assertInstanceOf(DestinatairesSupplementaires::class, $this->type);
+    }
+
+    public function test_le_collegue_est_notifie_de_chaque_changement(): void
+    {
+        foreach ([Statut::EnAttente, Statut::Approuvee, Statut::Refusee, Statut::Annulee] as $statut) {
+            $this->assertSame([self::COLLEGUE], $this->type->destinatairesSupplementaires($this->vue($statut), $statut));
+        }
+    }
+
+    public function test_seul_le_collegue_designe_peut_refuser_tant_qu_il_n_a_pas_accepte(): void
+    {
+        $this->echange(5, 'en_attente', $this->shiftDemandeur, $this->shiftCollegue);
+        DB::table('shift_swap_echanges')->where('demande_id', 5)->update(['collegue_id' => self::COLLEGUE]);
+
+        $this->assertTrue($this->type->peutRefuser($this->vue(), self::COLLEGUE));
+        $this->assertFalse($this->type->peutRefuser($this->vue(), self::DEMANDEUR), 'le demandeur n\'est pas son propre délégué');
+        $this->assertFalse($this->type->peutRefuser($this->vue(), 30), 'un tiers ne refuse pas');
+    }
+
+    public function test_le_collegue_ne_peut_plus_refuser_apres_son_accord(): void
+    {
+        $this->echange(5, 'en_attente', $this->shiftDemandeur, $this->shiftCollegue);
+        DB::table('shift_swap_echanges')->where('demande_id', 5)->update(['collegue_id' => self::COLLEGUE, 'accepte_par_collegue_le' => '2099-01-01 00:00:00']);
+
+        $this->assertFalse($this->type->peutRefuser($this->vue(), self::COLLEGUE));
+    }
+
+    public function test_le_collegue_ne_peut_pas_refuser_une_demande_inconnue_du_bundle(): void
+    {
+        $this->assertFalse($this->type->peutRefuser($this->vue(), self::COLLEGUE));
     }
 
     public function test_les_messages_sont_traduits_dans_les_trois_langues(): void

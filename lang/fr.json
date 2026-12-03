@@ -15,7 +15,6 @@
     "shift_swap.error_conflict": "Après l'échange, vous auriez deux shifts le :date.",
     "shift_swap.error_conflict_colleague": "Après l'échange, votre collègue aurait deux shifts le :date.",
     "shift_swap.error_unknown": "Cet échange est introuvable.",
-    "shift_swap.error_refused_by_colleague": "Le collègue a refusé cet échange : il ne peut pas être approuvé.",
     "shift_swap.error_not_accepted": "Le collègue n'a pas encore accepté cet échange.",
     "shift_swap.error_shift_changed": "Un des shifts a été supprimé ou réaffecté depuis la demande : l'échange ne peut pas être appliqué.",
     "shift_swap.error_past_apply": "Un des shifts est déjà commencé ou passé : l'échange ne peut plus être appliqué.",
@@ -23,12 +22,13 @@
     "shift_swap.error_not_pending": "Cet échange n'attend plus votre réponse.",
     "shift_swap.nav": "Échanges proposés",
     "shift_swap.page_title": "Échanges de shifts proposés",
-    "shift_swap.page_hint": "Un collègue vous propose d'échanger un shift. Après votre accord, le gérant doit encore approuver l'échange.",
+    "shift_swap.page_hint": "Un collègue vous propose d'échanger un shift. Acceptez ici ; pour refuser, ouvrez la demande. Après votre accord, le gérant doit encore approuver l'échange.",
     "shift_swap.proposal": ":demandeur vous propose son shift du :mien contre le vôtre du :cible.",
     "shift_swap.accept": "Accepter",
-    "shift_swap.refuse": "Refuser",
-    "shift_swap.refuse_confirm": "Refuser cet échange ?",
     "shift_swap.none": "Aucun échange n'attend votre réponse.",
     "shift_swap.accepted": "Vous avez accepté l'échange ; il doit maintenant être approuvé par le gérant.",
-    "shift_swap.refused": "Vous avez refusé l'échange."
+    "shift_swap.error_write_forbidden": "Vous n'avez pas le droit de modifier les shifts de ce magasin : l'échange ne peut pas être appliqué.",
+    "shift_swap.notif_type": "Réponse d'un collègue à un échange de shifts",
+    "shift_swap.notif_accepted": ":collegue a accepté d'échanger vos shifts (:mien contre :cible). L'échange attend maintenant l'approbation du gérant.",
+    "shift_swap.refuse_link": "Voir la demande et la refuser"
 }

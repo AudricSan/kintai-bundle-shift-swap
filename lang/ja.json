@@ -15,7 +15,6 @@
     "shift_swap.error_conflict": "交換後、:date に2つのシフトが入ります。",
     "shift_swap.error_conflict_colleague": "交換後、同僚は :date に2つのシフトが入ります。",
     "shift_swap.error_unknown": "この交換が見つかりません。",
-    "shift_swap.error_refused_by_colleague": "同僚がこの交換を拒否したため、承認できません。",
     "shift_swap.error_not_accepted": "同僚はまだこの交換に同意していません。",
     "shift_swap.error_shift_changed": "依頼後にシフトのいずれかが削除または再割り当てされたため、交換を適用できません。",
     "shift_swap.error_past_apply": "シフトのいずれかが開始済みまたは過去のため、交換を適用できません。",
@@ -23,12 +22,13 @@
     "shift_swap.error_not_pending": "この交換はもう回答待ちではありません。",
     "shift_swap.nav": "提案された交換",
     "shift_swap.page_title": "提案されたシフト交換",
-    "shift_swap.page_hint": "同僚がシフトの交換を提案しています。同意後、マネージャーの承認が必要です。",
+    "shift_swap.page_hint": "同僚がシフトの交換を提案しています。ここで同意できます。拒否するには依頼を開いてください。同意後、マネージャーの承認がさらに必要です。",
     "shift_swap.proposal": ":demandeur さんが、:mien のシフトとあなたの :cible のシフトの交換を提案しています。",
     "shift_swap.accept": "同意する",
-    "shift_swap.refuse": "拒否する",
-    "shift_swap.refuse_confirm": "この交換を拒否しますか？",
     "shift_swap.none": "回答待ちの交換はありません。",
     "shift_swap.accepted": "交換に同意しました。次にマネージャーの承認が必要です。",
-    "shift_swap.refused": "交換を拒否しました。"
+    "shift_swap.error_write_forbidden": "この店舗のシフトを編集する権限がないため、交換を適用できません。",
+    "shift_swap.notif_type": "シフト交換に対する同僚の回答",
+    "shift_swap.notif_accepted": ":collegue さんがシフトの交換（:mien と :cible）に同意しました。次にマネージャーの承認が必要です。",
+    "shift_swap.refuse_link": "依頼を開いて拒否する"
 }
