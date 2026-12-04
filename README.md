@@ -80,3 +80,11 @@ Les tests du bundle tournent dans un mini-conteneur (SQLite en mémoire, tables 
 `demande_evenements` du noyau reproduites, doubles de `EcritureShifts` (dont `echanger`) et de `Notificateur`). L'intégration complète (moteur, activation par organisation, routes, écrans) se teste dans l'application ; ce parcours
 n'est pas encore versionné dans le noyau (vérifié par un test jetable, voir la livraison du jalon 7.5). Le bundle ne tourne que
 avec un noyau qui a la révision 6 du contrat (branche `core/contrat-revision-6`).
+
+## Analyse statique
+
+PHPStan niveau 6, sans baseline (config `phpstan.neon`, extension larastan de l'application hôte). Depuis la racine du bundle :
+
+```
+KINTAI_APP_PATH=D:/audri/Xamp/htdocs/kintai-app ../kintai-app/vendor/bin/phpstan analyse -c phpstan.neon --no-progress --memory-limit=1G
+```
