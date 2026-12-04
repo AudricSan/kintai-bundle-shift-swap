@@ -1,0 +1,11 @@
+includes:
+    - %rootDir%/../../larastan/larastan/extension.neon
+
+parameters:
+    # Niveau 6, sans baseline : toute erreur doit être corrigée.
+    level: 6
+    bootstrapFiles:
+        - tests/bootstrap.php
+    paths:
+        - src
+        - tests

@@ -10,6 +10,7 @@ use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Events\Dispatcher;
 use Illuminate\Filesystem\Filesystem;
+use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Schema;
@@ -43,7 +44,7 @@ abstract class TestCase extends BaseTestCase
     {
         parent::setUp();
 
-        $conteneur = new Container;
+        $conteneur = new Application;
         Container::setInstance($conteneur);
 
         $chargeur = new FileLoader(new Filesystem, dirname(__DIR__).'/lang');
