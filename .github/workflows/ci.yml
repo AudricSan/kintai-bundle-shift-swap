@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Les bootstraps de tests cherchent l'hôte via cette variable (chemin sensible à la casse sous Linux).
+  KINTAI_APP_PATH: ${{ github.workspace }}/kintai-app
+
 jobs:
   analyse:
     runs-on: ubuntu-latest
