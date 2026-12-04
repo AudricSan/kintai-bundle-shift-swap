@@ -273,7 +273,7 @@ final class TypeEchange implements DestinatairesSupplementaires, RefusDelegue, T
         $acteurId = $this->acteur($demande->id) ?? throw $this->refus('shift_swap.error_write_forbidden');
 
         try {
-            $this->inverser($acteurId, $mien, $cible, $collegueId, $demandeurId);
+            app(EcritureShifts::class)->echanger($acteurId, $idMien, $idCible);
         } catch (EcritureRefusee $e) {
             // Droit manquant : message du bundle ; sinon (chevauchement, absence...) le message, déjà traduit, du noyau.
             throw $e->nonAutorise ? $this->refus('shift_swap.error_write_forbidden') : ValidationException::withMessages(['action' => $this->message($e)]);
@@ -287,7 +287,7 @@ final class TypeEchange implements DestinatairesSupplementaires, RefusDelegue, T
      * l'échange (règle de l'ancien bundle). Sinon, ou si le rendre créerait deux shifts le même jour, rien n'est écrit :
      * l'annulation passe quand même (le moteur n'a pas d'autre moyen de révoquer) et aucun message n'est possible ici.
      * Il en va de même si le noyau refuse l'écriture (droit manquant du demandeur qui annule sa propre demande, chevauchement,
-     * absence) : les deux réassignations sont dans un point de sauvegarde, donc jamais un seul shift rendu.
+     * absence) : `echanger` est atomique, donc jamais un seul shift rendu.
      */
     private function restituer(DemandeVue $demande, ?object $actuelle): void
     {
@@ -315,19 +315,10 @@ final class TypeEchange implements DestinatairesSupplementaires, RefusDelegue, T
         }
 
         try {
-            DB::transaction(fn () => $this->inverser($acteurId, $mien, $cible, $demandeurId, $collegueId));
+            app(EcritureShifts::class)->echanger($acteurId, $idMien, $idCible);
         } catch (EcritureRefusee) {
-            // Rien n'est rendu : le point de sauvegarde a défait la première réassignation si la seconde a échoué.
+            // Rien n'est rendu : l'échange du noyau est tout ou rien.
         }
-    }
-
-    /** Donne le premier shift à `$versPremier` et le second à `$versSecond`, par le service du noyau (droits, chevauchement, journal, webhook, événement). */
-    private function inverser(int $acteurId, object $premier, object $second, int $versPremier, int $versSecond): void
-    {
-        $ecriture = app(EcritureShifts::class);
-
-        $ecriture->reassigner($acteurId, (int) $premier->id, $versPremier);
-        $ecriture->reassigner($acteurId, (int) $second->id, $versSecond);
     }
 
     /** Auteur du changement en cours : le moteur le trace dans l'historique de la demande avant d'appeler le hook. */

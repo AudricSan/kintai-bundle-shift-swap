@@ -34,23 +34,18 @@ alors appliqué sur le planning.
 
 ## Écriture des shifts
 
-L'échange s'applique par `Kintai\Contract\Shifts\EcritureShifts` (deux `reassigner`) : droits de l'acteur, validation,
+L'échange s'applique par `Kintai\Contract\Shifts\EcritureShifts` (un seul `echanger`, révision 6) : droits de l'acteur, validation,
 chevauchements, absences bloquantes, **journal d'activité** (`shift.updated`), **webhook** et événement `ShiftEnregistre` sont
 ceux du noyau ; le bundle n'émet plus rien lui-même. L'acteur est celui qui décide, relu dans l'historique de la demande (le
-moteur le trace avant d'appeler le hook). Les deux écritures sont dans la transaction du changement de statut : si la seconde
-échoue, la première et le changement de statut sont annulés et l'erreur du noyau s'affiche sur l'écran de la demande.
+moteur le trace avant d'appeler le hook). L'échange est atomique (une transaction du noyau, chevauchement évalué sur l'état final) et
+s'inscrit dans la transaction du changement de statut : s'il est refusé, aucun shift ne change, le changement de statut est
+annulé et l'erreur du noyau s'affiche sur l'écran de la demande. Journal, webhook et événement ne partent qu'après validation.
 
 ## Limites connues
 
 - **Droit requis** : celui qui approuve doit aussi avoir `shifts.update` sur le magasin (sinon : message clair, rien n'est
   écrit). À l'annulation d'un échange approuvé par quelqu'un qui n'a pas ce droit (le demandeur, par exemple), l'annulation
   passe mais les shifts ne sont pas rendus, sans message (le hook ne peut que lever) ; un gérant doit les replacer à la main.
-- **Horaires qui se chevauchent** : deux shifts qui se chevauchent (même jour, 9h-17h contre 13h-21h) peuvent être proposés
-  et acceptés, mais l'approbation échoue : la réassignation en deux temps heurte le chevauchement du noyau. `valider()` ne
-  le détecte pas encore.
-- **Annonces en cas d'annulation** : `ShiftWriter` émet `ShiftEnregistre` pendant la transaction ; si la seconde écriture
-  échoue, le premier événement est déjà parti alors que l'écriture est annulée (comportement du noyau, hors du bundle). Les
-  journaux et livraisons de webhook, eux, sont dans la transaction et annulés avec elle.
 - Aucun message si l'annulation d'un échange approuvé ne peut pas rendre les shifts (le hook ne peut que lever).
 - Hors périmètre : dépôt par un gérant avec application d'emblée, API REST, widgets et statistiques.
 
@@ -67,7 +62,7 @@ Table `shift_swap_echanges` (migration `shift_swap_create_tables`) : `demande_id
 `collegue_id`, `shift_demandeur_id`, `shift_cible_id`, `statut`, `accepte_par_collegue_le`, `applique_le`. Pas de clé
 étrangère : les tables du noyau ne sont pas la propriété du bundle.
 
-Contrat : `contrat` 1, `contrat_revision` 4, noyau 0.0.1 au minimum. Le bundle ne dépend que de `Kintai\Contract` et de la
+Contrat : `contrat` 1, `contrat_revision` 6, noyau 0.0.1 au minimum. Le bundle ne dépend que de `Kintai\Contract` et de la
 bibliothèque Illuminate de l'application : il n'importe rien de `App\`.
 
 ## Installation
@@ -82,6 +77,6 @@ Poser le dossier dans celui des bundles de l'application (`storage/bundles/shift
 ```
 
 Les tests du bundle tournent dans un mini-conteneur (SQLite en mémoire, tables `shifts`, `users`, `store_user`,
-`demande_evenements` du noyau reproduites, doubles de `EcritureShifts` et de `Notificateur`). L'intégration complète (moteur, activation par organisation, routes, écrans) se teste dans l'application ; ce parcours
+`demande_evenements` du noyau reproduites, doubles de `EcritureShifts` (dont `echanger`) et de `Notificateur`). L'intégration complète (moteur, activation par organisation, routes, écrans) se teste dans l'application ; ce parcours
 n'est pas encore versionné dans le noyau (vérifié par un test jetable, voir la livraison du jalon 7.5). Le bundle ne tourne que
-avec un noyau qui a la révision 4 du contrat (branche `core/contrat-revision-4`).
+avec un noyau qui a la révision 6 du contrat (branche `core/contrat-revision-6`).
