@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  analyse:
+    runs-on: ubuntu-latest
+    name: phpstan et tests
+    steps:
+      # Le bundle et l'application hôte sont côte à côte : tests/bootstrap.php cherche ../kintai-app.
+      - uses: actions/checkout@v4
+        with:
+          path: bundle
+
+      - uses: actions/checkout@v4
+        with:
+          repository: AudricSan/kintai-app
+          ref: develop
+          path: kintai-app
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, sqlite3, sodium, zip
+          coverage: none
+
+      - name: Installer les dépendances de l'hôte (phpstan, larastan, contrat)
+        working-directory: kintai-app
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Analyse statique
+        working-directory: bundle
+        run: ../kintai-app/vendor/bin/phpstan analyse -c phpstan.neon --no-progress --memory-limit=1G
+
+      - name: Tests
+        working-directory: bundle
+        run: ../kintai-app/vendor/bin/phpunit
